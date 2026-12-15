@@ -1,0 +1,46 @@
+{
+  "name": "opencode-go-usage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCode plugin: OpenCode Go quota usage tool for agents plus TUI indicators and /cota dialog",
+  "license": "MIT",
+  "author": "Ronei Kunkel",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ronei-kunkel/opencode-go-usage.git"
+  },
+  "homepage": "https://github.com/ronei-kunkel/opencode-go-usage#readme",
+  "bugs": {
+    "url": "https://github.com/ronei-kunkel/opencode-go-usage/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-go",
+    "quota",
+    "usage"
+  ],
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@opencode/client": "2.4.3",
+    "@opencode/theme": "2.4.3",
+    "@opentui/core": "^0.8.0",
+    "@opentui/solid": "^0.8.0",
+    "@types/bun": "^1.4.5",
+    "solid-js": "^1.9.0",
+    "typescript": "^5.7.0"
+  }
+}

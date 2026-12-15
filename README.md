@@ -1,17 +1,17 @@
 # opencode-go-usage
 
-Plugin do [OpenCode](https://opencode.ai) para acompanhar as cotas da assinatura **OpenCode Go** (janelas de 5 horas, semanal e mensal), com:
+[OpenCode](https://opencode.ai) plugin to track your **OpenCode Go** subscription quotas (5-hour rolling, weekly and monthly windows):
 
-- **Tool para o agente** (`tools.go_usage.usage({})` no Code Mode): resumo compacto por janela, somente leitura.
-- **Indicador na TUI** (`home.footer.status` e `prompt.footer.status`): `Go 5h 5% · semana 19% · mês 32%`, colorido por nível (aviso ≥ 80%, erro em limite atingido).
-- **Comando `/cota`** (também na paleta como "OpenCode Go: cotas de uso"): diálogo com barra de progresso, status, horário local de reset e contagem regressiva; `r` força atualização, `Esc` fecha.
-- **Toast** uma vez por janela/reset ao cruzar 80% ou atingir o limite.
+- **Agent tool** (`tools.go_usage.usage({})` in Code Mode): compact per-window summary, read-only.
+- **TUI indicator** (`home.footer.status` and `prompt.footer.status`): `Go 5h 5% · semana 19% · mês 32%`, colored by level (warning at ≥ 80%, error when a limit is reached).
+- **`/cota` command** (also in the command palette as "OpenCode Go: cotas de uso"): dialog with progress bars, status, local reset time and countdown; `r` forces a refresh, `Esc` closes.
+- **Toast** once per window/reset when crossing 80% or hitting a limit.
 
-Os dados vêm de `GET https://opencode.ai/inference/go/v1/usage`. O servidor mantém cache de 60 s com single-flight e serve o último snapshot bom (marcado como desatualizado) se uma atualização falhar.
+Data comes from `GET https://opencode.ai/inference/go/v1/usage`. The server caches responses for 60 s with single-flight and serves the last good snapshot (marked stale) if a refresh fails.
 
-## Instalação
+## Installation
 
-Requer [OpenCode](https://opencode.ai) V2 e [Bun](https://bun.sh).
+Requires [OpenCode](https://opencode.ai) V2 and [Bun](https://bun.sh).
 
 ```sh
 git clone https://github.com/ronei-kunkel/opencode-go-usage.git ~/.config/opencode/plugins/opencode-go-usage
@@ -19,41 +19,41 @@ cd ~/.config/opencode/plugins/opencode-go-usage
 bun install
 ```
 
-Registre o plugin no `opencode.jsonc` global (`~/.config/opencode/opencode.jsonc`), usando o caminho absoluto do diretório clonado:
+Register the plugin in your global `opencode.jsonc` (`~/.config/opencode/opencode.jsonc`) using the absolute path to the cloned directory:
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/home/SEU_USUARIO/.config/opencode/plugins/opencode-go-usage"]
+  "plugins": ["/home/YOUR_USER/.config/opencode/plugins/opencode-go-usage"]
 }
 ```
 
-Depois rode `/reload` na TUI (ou reinicie o OpenCode). Se o serviço em background já estava rodando antes do plugin ser adicionado e o comando `/cota` reclamar de RPC indisponível, reinicie o serviço com `opencode service restart`.
+Then run `/reload` in the TUI (or restart OpenCode). If the background service was already running before the plugin was added and `/cota` reports the RPC as unavailable, restart the service with `opencode service restart`.
 
-## Uso
+## Usage
 
-- **Agente:** pergunte "quanto está minha cota do OpenCode Go?" ou peça para usar a tool `go_usage.usage`.
-- **Você:** veja o indicador no rodapé ou digite `/cota` na TUI.
+- **Agent:** ask "what's my OpenCode Go quota?" or tell it to use the `go_usage.usage` tool.
+- **You:** watch the footer indicator or type `/cota` in the TUI.
 
-## Credencial
+## Credential
 
-Resolvida em cascata, somente no servidor do plugin:
+Resolved in order, on the plugin's server side only:
 
-1. `OPENCODE_GO_TOKEN` ou `OPENCODE_API_KEY`
-2. `~/.config/opencode-go-usage/token` (arquivo com permissão `0600`)
-3. A conexão ativa do OpenCode Go já salva pelo OpenCode (`/connect`)
+1. `OPENCODE_GO_TOKEN` or `OPENCODE_API_KEY`
+2. `~/.config/opencode-go-usage/token` (file with `0600` permissions)
+3. The active OpenCode Go connection already stored by OpenCode (`/connect`)
 
-O token nunca é exposto na tool, no RPC, na TUI ou em logs.
+The token is never exposed in the tool, RPC, TUI or logs.
 
-## Estrutura
+## Layout
 
-- `src/core.ts` — cliente HTTP, validação zod, cache, retentativas, formatação
-- `src/rpc.ts` — contrato RPC (`opencode-go-usage.get`, evento `updated`)
-- `src/token.ts` — resolução da credencial
-- `src/index.ts` — plugin do servidor: RPC + tool `go_usage.usage`
-- `src/tui.tsx` — plugin da TUI: indicador, diálogo `/cota`, toasts
+- `src/core.ts` — HTTP client, zod validation, cache, retries, formatting
+- `src/rpc.ts` — RPC contract (`opencode-go-usage.get`, `updated` event)
+- `src/token.ts` — credential resolution
+- `src/index.ts` — server plugin: RPC + `go_usage.usage` tool
+- `src/tui.tsx` — TUI plugin: indicator, `/cota` dialog, toasts
 
-## Desenvolvimento
+## Development
 
 ```sh
 bun install
@@ -61,6 +61,6 @@ bun test
 bun run typecheck
 ```
 
-## Licença
+## License
 
-MIT — veja [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

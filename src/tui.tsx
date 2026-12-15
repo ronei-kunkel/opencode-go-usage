@@ -5,9 +5,7 @@ import {
   WARNING_PERCENT,
   formatAbsolute,
   formatDuration,
-  formatIndicator,
   formatReset,
-  indicatorLevel,
   meterLabel,
   meterLevel,
   type MeterLevel,
@@ -19,9 +17,23 @@ const POLL_OK_MS = 60_000
 const POLL_RETRY_MS = 10_000
 const BAR_CELLS = 20
 
-function progressBar(percent: number): string {
-  const filled = Math.max(0, Math.min(BAR_CELLS, Math.round((percent / 100) * BAR_CELLS)))
-  return "█".repeat(filled) + "░".repeat(BAR_CELLS - filled)
+function progressBar(percent: number, cells: number = BAR_CELLS): string {
+  const safeCells = Math.max(1, cells)
+  const filled = Math.max(0, Math.min(safeCells, Math.round((percent / 100) * safeCells)))
+  return "█".repeat(filled) + "░".repeat(safeCells - filled)
+}
+
+const SIDEBAR_BAR_CELLS = 12
+
+function windowLabel(name: MeterName): string {
+  switch (name) {
+    case "rolling":
+      return "5-hour rolling window"
+    case "weekly":
+      return "Weekly window"
+    case "monthly":
+      return "Monthly window"
+  }
 }
 
 export default Plugin.define({
@@ -187,14 +199,59 @@ export default Plugin.define({
       )
     }
 
-    function Indicator() {
-      const text = () => formatIndicator(view())
-      const color = () => {
-        if (!view()?.meters) return context.theme.text.muted
-        const level = indicatorLevel(view())
-        return level === "ok" ? context.theme.text.muted : colorFor(level)
-      }
-      return <text fg={color()}>{text()}</text>
+    function SidebarRow(props: { name: MeterName }) {
+      const meter = () => view()?.meters?.[props.name]
+      const level = () => meterLevel(meter() as MeterView)
+      return (
+        <Show when={meter()}>
+          {(m) => (
+            <box flexDirection="column">
+              <text fg={context.theme.text.base}>{windowLabel(props.name)}</text>
+              <box flexDirection="row" gap={1}>
+                <text fg={colorFor(level())}>{progressBar(m().percent, SIDEBAR_BAR_CELLS)}</text>
+                <text fg={colorFor(level())}>
+                  {`${String(m().percent).padStart(3)}%  ${level() === "error" ? "limit" : m().status}`}
+                </text>
+              </box>
+              <text fg={context.theme.text.muted}>
+                {`resets ${formatReset(m().resetsAt, Date.now())} (in ${formatDuration(Date.parse(m().resetsAt) - Date.now())})`}
+              </text>
+            </box>
+          )}
+        </Show>
+      )
+    }
+
+    function QuotaPanel() {
+      const failure = () => view()?.error?.message ?? requestError()
+      return (
+        <box flexDirection="column" gap={1}>
+          <box flexDirection="column">
+            <text fg={context.theme.text.base}>OpenCode Go quotas</text>
+            <Show when={view()?.fetchedAt}>
+              <text fg={context.theme.text.faint}>
+                {`Updated ${formatReset(view()!.fetchedAt!, Date.now())}${loading() ? " · updating…" : ""}`}
+              </text>
+            </Show>
+          </box>
+          <Show
+            when={view()?.meters}
+            fallback={
+              <text fg={context.theme.text.muted}>
+                {failure() ?? (loading() ? "Loading…" : "Waiting for the first fetch…")}
+              </text>
+            }
+          >
+            <SidebarRow name="rolling" />
+            <SidebarRow name="weekly" />
+            <SidebarRow name="monthly" />
+          </Show>
+          <Show when={view()?.meters && view()?.error}>
+            <text fg={context.theme.text.feedback.warning.base}>{`Stale: ${view()!.error!.message}`}</text>
+          </Show>
+          <text fg={context.theme.text.faint}>/quota for details</text>
+        </box>
+      )
     }
 
     // Initial fetch + periodic refresh (slower once we have data, fast retry on failure).
@@ -205,7 +262,7 @@ export default Plugin.define({
         void refresh(false)
       })
     } catch {
-      // Events are an optimization; polling still keeps the indicator current.
+      // Events are an optimization; polling still keeps the sidebar panel current.
     }
 
     context.keymap.layer(() => ({
@@ -230,14 +287,8 @@ export default Plugin.define({
     const disposers: Array<() => void> = []
     disposers.push(
       context.ui.slot({
-        append: "home.footer.status",
-        render: () => <Indicator />,
-      }),
-    )
-    disposers.push(
-      context.ui.slot({
-        append: "prompt.footer.status",
-        render: () => <Indicator />,
+        append: "sidebar.content",
+        render: () => <QuotaPanel />,
       }),
     )
 

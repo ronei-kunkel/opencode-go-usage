@@ -177,7 +177,7 @@ export class UsageClient {
     if (!token) {
       throw new UsageError(
         "no-token",
-        "Nenhuma credencial do OpenCode Go encontrada. Defina OPENCODE_GO_TOKEN, crie ~/.config/opencode-go-usage/token (permissão 0600) ou conecte o OpenCode Go com /connect.",
+        "No OpenCode Go credential found. Set OPENCODE_GO_TOKEN, create ~/.config/opencode-go-usage/token (0600 permissions) or connect OpenCode Go with /connect.",
       )
     }
 
@@ -226,9 +226,9 @@ export class UsageClient {
         })
       } catch (error) {
         if (timedOut || isAbortError(error)) {
-          throw new UsageError("timeout", `Tempo esgotado ao consultar a API de uso (${Math.round(this.timeoutMs / 1000)}s).`)
+          throw new UsageError("timeout", `Timed out querying the usage API (${Math.round(this.timeoutMs / 1000)}s).`)
         }
-        throw new UsageError("network", "Não foi possível conectar à API de uso do OpenCode Go.")
+        throw new UsageError("network", "Could not connect to the OpenCode Go usage API.")
       }
 
       if (!response.ok) {
@@ -237,29 +237,29 @@ export class UsageClient {
         if (response.status === 401) {
           throw new UsageError(
             "unauthorized",
-            `Chave do OpenCode Go inválida ou expirada (HTTP 401).${detail ? ` ${detail}` : ""}`,
+            `Invalid or expired OpenCode Go key (HTTP 401).${detail ? ` ${detail}` : ""}`,
           )
         }
         if (response.status === 403) {
           throw new UsageError(
             "forbidden",
-            `A chave não cobre uma assinatura OpenCode Go ativa (HTTP 403).${detail ? ` ${detail}` : ""}`,
+            `This key does not cover an active OpenCode Go subscription (HTTP 403).${detail ? ` ${detail}` : ""}`,
           )
         }
         if (response.status === 429) {
           const retryAfterSec = parseRetryAfter(response.headers.get("retry-after"))
           throw new UsageError(
             "api-rate-limit",
-            `Limite de requisições da API de uso atingido (HTTP 429).${retryAfterSec !== undefined ? ` Tente novamente em ${retryAfterSec}s.` : ""}`,
+            `Usage API rate limit reached (HTTP 429).${retryAfterSec !== undefined ? ` Try again in ${retryAfterSec}s.` : ""}`,
             retryAfterSec,
           )
         }
         if (response.status >= 500) {
-          throw new UsageError("server", `API de uso do OpenCode Go indisponível (HTTP ${response.status}).`)
+          throw new UsageError("server", `OpenCode Go usage API unavailable (HTTP ${response.status}).`)
         }
         throw new UsageError(
           "unknown",
-          `Falha ao consultar a API de uso (HTTP ${response.status}).${detail ? ` ${detail}` : ""}`,
+          `Failed to query the usage API (HTTP ${response.status}).${detail ? ` ${detail}` : ""}`,
         )
       }
 
@@ -267,12 +267,12 @@ export class UsageClient {
       try {
         payload = await response.json()
       } catch {
-        throw new UsageError("invalid-response", "A API de uso retornou uma resposta que não é JSON válido.")
+        throw new UsageError("invalid-response", "The usage API returned invalid JSON.")
       }
 
       const parsed = RawUsageSchema.safeParse(payload)
       if (!parsed.success) {
-        throw new UsageError("invalid-response", "A API de uso retornou dados em formato inesperado.")
+        throw new UsageError("invalid-response", "The usage API returned data in an unexpected format.")
       }
       return toMetersView(parsed.data.usage)
     } finally {
@@ -299,15 +299,15 @@ async function safeJson(response: Response): Promise<unknown> {
 
 export function toErrorInfo(error: unknown): UsageErrorInfo {
   if (error instanceof UsageError) return error.info
-  if (error instanceof Error) return { code: "unknown", message: error.message || "Erro inesperado." }
-  return { code: "unknown", message: "Erro inesperado." }
+  if (error instanceof Error) return { code: "unknown", message: error.message || "Unexpected error." }
+  return { code: "unknown", message: "Unexpected error." }
 }
 
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
 
-const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0")
@@ -318,9 +318,9 @@ export function meterLabel(name: MeterName): string {
     case "rolling":
       return "5h"
     case "weekly":
-      return "semana"
+      return "week"
     case "monthly":
-      return "mês"
+      return "month"
   }
 }
 
@@ -334,7 +334,7 @@ export function meterLevel(meter: Pick<MeterView, "status" | "percent">): MeterL
 }
 
 export function formatDuration(ms: number): string {
-  if (ms <= 0) return "agora"
+  if (ms <= 0) return "now"
   const totalMinutes = Math.ceil(ms / 60_000)
   if (totalMinutes < 60) return `${totalMinutes}min`
   const totalHours = Math.floor(totalMinutes / 60)
@@ -372,20 +372,20 @@ export function formatAbsolute(iso: string | number): string {
 export function formatSummary(view: UsageView, nowMs: number = Date.now()): string {
   if (!view.meters) {
     const reason = view.error?.message ?? "erro desconhecido"
-    return `Não foi possível consultar as cotas do OpenCode Go: ${reason}`
+    return `Could not query OpenCode Go quotas: ${reason}`
   }
   const lines = METER_NAMES.map((name) => {
     const meter = view.meters![name]
     const resetMs = Date.parse(meter.resetsAt)
     const limit = meterLevel(meter) === "error"
-    const status = limit ? "LIMITE" : meter.status
+    const status = limit ? "LIMIT" : meter.status
     const reset = Number.isNaN(resetMs)
       ? meter.resetsAt
       : `${formatReset(meter.resetsAt, nowMs)} (em ${formatDuration(resetMs - nowMs)})`
-    return `${meterLabel(name)}: ${meter.percent}% · reseta ${reset} · ${status}`
+    return `${meterLabel(name)}: ${meter.percent}% · resets ${reset} · ${status}`
   })
   if (view.stale && view.error) {
-    lines.push(`Dados desatualizados (${view.error.message}); último snapshot ${formatAbsolute(view.fetchedAt ?? nowMs)}.`)
+    lines.push(`Stale data (${view.error.message}); last snapshot ${formatAbsolute(view.fetchedAt ?? nowMs)}.`)
   }
   return lines.join("\n")
 }

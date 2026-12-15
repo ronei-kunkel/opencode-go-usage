@@ -3,8 +3,8 @@
 [OpenCode](https://opencode.ai) plugin to track your **OpenCode Go** subscription quotas (5-hour rolling, weekly and monthly windows):
 
 - **Agent tool** (`tools.go_usage.usage({})` in Code Mode): compact per-window summary, read-only.
-- **TUI indicator** (`home.footer.status` and `prompt.footer.status`): `Go 5h 5% · semana 19% · mês 32%`, colored by level (warning at ≥ 80%, error when a limit is reached).
-- **`/cota` command** (also in the command palette as "OpenCode Go: cotas de uso"): dialog with progress bars, status, local reset time and countdown; `r` forces a refresh, `Esc` closes.
+- **TUI indicator** (`home.footer.status` and `prompt.footer.status`): `Go 5h 5% · week 19% · month 32%`, colored by level (warning at ≥ 80%, error when a limit is reached).
+- **`/quota` command** (also in the command palette as "OpenCode Go: usage quotas"): dialog with progress bars, status, local reset time and countdown; `r` forces a refresh, `Esc` closes.
 - **Toast** once per window/reset when crossing 80% or hitting a limit.
 
 Data comes from `GET https://opencode.ai/inference/go/v1/usage`. The server caches responses for 60 s with single-flight and serves the last good snapshot (marked stale) if a refresh fails.
@@ -28,12 +28,12 @@ Register the plugin in your global `opencode.jsonc` (`~/.config/opencode/opencod
 }
 ```
 
-Then run `/reload` in the TUI (or restart OpenCode). If the background service was already running before the plugin was added and `/cota` reports the RPC as unavailable, restart the service with `opencode service restart`.
+Then run `/reload` in the TUI (or restart OpenCode). If the background service was already running before the plugin was added and `/quota` reports the RPC as unavailable, restart the service with `opencode service restart`.
 
 ## Usage
 
 - **Agent:** ask "what's my OpenCode Go quota?" or tell it to use the `go_usage.usage` tool.
-- **You:** watch the footer indicator or type `/cota` in the TUI.
+- **You:** watch the footer indicator or type `/quota` in the TUI.
 
 ## Credential
 
@@ -51,7 +51,7 @@ The token is never exposed in the tool, RPC, TUI or logs.
 - `src/rpc.ts` — RPC contract (`opencode-go-usage.get`, `updated` event)
 - `src/token.ts` — credential resolution
 - `src/index.ts` — server plugin: RPC + `go_usage.usage` tool
-- `src/tui.tsx` — TUI plugin: indicator, `/cota` dialog, toasts
+- `src/tui.tsx` — TUI plugin: indicator, `/quota` dialog, toasts
 
 ## Development
 

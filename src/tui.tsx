@@ -61,14 +61,14 @@ export default Plugin.define({
         if (level === "error") {
           context.ui.toast.show({
             title: "OpenCode Go",
-            message: `Limite ${label} atingido (${meter.percent}%). Reseta ${reset}.`,
+            message: `Limit ${label} reached (${meter.percent}%). Resets ${reset}.`,
             variant: "error",
             duration: 10_000,
           })
         } else {
           context.ui.toast.show({
             title: "OpenCode Go",
-            message: `Cota ${label} em ${meter.percent}% (aviso a partir de ${WARNING_PERCENT}%). Reseta ${reset}.`,
+            message: `Quota ${label} at ${meter.percent}% (warning from ${WARNING_PERCENT}%). Resets ${reset}.`,
             variant: "warning",
             duration: 8_000,
           })
@@ -125,11 +125,11 @@ export default Plugin.define({
                 <text fg={context.theme.text.muted}>{meterLabel(props.name).padEnd(6)}</text>
                 <text fg={colorFor(level())}>{progressBar(m().percent)}</text>
                 <text fg={colorFor(level())}>
-                  {`${String(m().percent).padStart(3)}%  ${level() === "error" ? "LIMITE ATINGIDO" : "ok"}`}
+                  {`${String(m().percent).padStart(3)}%  ${level() === "error" ? "LIMIT REACHED" : "ok"}`}
                 </text>
               </box>
               <text fg={context.theme.text.muted}>
-                {`       reseta ${formatReset(m().resetsAt, Date.now())} (em ${formatDuration(Date.parse(m().resetsAt) - Date.now())})`}
+                {`       resets ${formatReset(m().resetsAt, Date.now())} (in ${formatDuration(Date.parse(m().resetsAt) - Date.now())})`}
               </text>
             </box>
           )}
@@ -144,7 +144,7 @@ export default Plugin.define({
         commands: [
           {
             id: "opencode-go-usage.refresh",
-            title: "Atualizar cotas do OpenCode Go",
+            title: "Refresh OpenCode Go quotas",
             bind: "r",
             run: () => {
               void refresh(true)
@@ -157,12 +157,12 @@ export default Plugin.define({
       const failure = () => view()?.error?.message ?? requestError()
       return (
         <box flexDirection="column" gap={1}>
-          <text fg={context.theme.text.base}>OpenCode Go — cotas de uso</text>
+          <text fg={context.theme.text.base}>OpenCode Go — usage quotas</text>
           <Show
             when={view()?.meters}
             fallback={
               <text fg={context.theme.text.feedback.error.base}>
-                {failure() ?? (loading() ? "Carregando…" : "Aguardando a primeira consulta…")}
+                {failure() ?? (loading() ? "Loading…" : "Waiting for the first fetch…")}
               </text>
             }
           >
@@ -172,17 +172,17 @@ export default Plugin.define({
           </Show>
           <Show when={view()?.meters && view()?.error}>
             <text fg={context.theme.text.feedback.warning.base}>
-              {`Desatualizado: ${view()!.error!.message}`}
+              {`Stale: ${view()!.error!.message}`}
             </text>
           </Show>
           <text fg={context.theme.text.muted}>
             {view()?.fetchedAt
-              ? `Atualizado às ${formatAbsolute(view()!.fetchedAt!)}${loading() ? " · atualizando…" : ""}`
+              ? `Updated at ${formatAbsolute(view()!.fetchedAt!)}${loading() ? " · updating…" : ""}`
               : loading()
-                ? "Carregando…"
+                ? "Loading…"
                 : ""}
           </text>
-          <text fg={context.theme.text.faint}>r atualizar · Esc fechar</text>
+          <text fg={context.theme.text.faint}>r refresh · Esc close</text>
         </box>
       )
     }
@@ -214,12 +214,12 @@ export default Plugin.define({
       commands: [
         {
           id: "opencode-go-usage.show",
-          title: "OpenCode Go: cotas de uso",
-          description: "Mostra o uso das janelas de 5h, semanal e mensal da assinatura OpenCode Go",
+          title: "OpenCode Go: usage quotas",
+          description: "Show usage for the 5-hour, weekly and monthly OpenCode Go subscription windows",
           group: "OpenCode Go",
           palette: true,
           suggested: true,
-          slash: { name: "cota", aliases: ["cotas", "quota"] },
+          slash: { name: "quota", aliases: ["quotas", "cota", "cotas"] },
           run: () => {
             openDialog()
           },

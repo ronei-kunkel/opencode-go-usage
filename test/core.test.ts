@@ -258,8 +258,8 @@ describe("UsageClient", () => {
 
 describe("formatting", () => {
   test("formatDuration", () => {
-    expect(formatDuration(0)).toBe("agora")
-    expect(formatDuration(-5000)).toBe("agora")
+    expect(formatDuration(0)).toBe("now")
+    expect(formatDuration(-5000)).toBe("now")
     expect(formatDuration(30_000)).toBe("1min")
     expect(formatDuration(45 * 60_000)).toBe("45min")
     expect(formatDuration(90 * 60_000)).toBe("1h30")
@@ -276,7 +276,7 @@ describe("formatting", () => {
     expect(formatReset(plus(2 * 3_600_000 + 10 * 60_000), localNow)).toBe("14:10")
 
     const threeDays = formatReset(plus(3 * 24 * 3_600_000), localNow)
-    expect(threeDays).toMatch(/^(dom|seg|ter|qua|qui|sex|sáb) 12:00$/)
+    expect(threeDays).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) 12:00$/)
 
     expect(formatReset(plus(20 * 24 * 3_600_000), localNow)).toMatch(/^\d{2}\/\d{2} 12:00$/)
     expect(formatReset("not-a-date", localNow)).toBe("not-a-date")
@@ -299,12 +299,12 @@ describe("formatting", () => {
     const summary = formatSummary(view, localNow)
     const lines = summary.split("\n")
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toBe("5h: 30% · reseta 14:10 (em 2h10) · ok")
-    expect(lines[1]).toContain("semana: 100%")
-    expect(lines[1]).toContain("LIMITE")
-    expect(lines[1]).toContain("(em 3d)")
-    expect(lines[2]).toContain("mês: 50%")
-    expect(lines[2]).toContain("(em 20d)")
+    expect(lines[0]).toBe("5h: 30% · resets 14:10 (in 2h10) · ok")
+    expect(lines[1]).toContain("week: 100%")
+    expect(lines[1]).toContain("LIMIT")
+    expect(lines[1]).toContain("(in 3d)")
+    expect(lines[2]).toContain("month: 50%")
+    expect(lines[2]).toContain("(in 20d)")
   })
 
   test("formatSummary notes stale data and reports failures without data", () => {
@@ -322,16 +322,16 @@ describe("formatting", () => {
     }
     const summary = formatSummary(stale, localNow)
     expect(summary.split("\n")).toHaveLength(4)
-    expect(summary).toContain("Dados desatualizados (API fora do ar)")
+    expect(summary).toContain("Stale data (API fora do ar)")
 
     const failed: UsageView = {
       fetchedAt: null,
       stale: false,
       meters: null,
-      error: { code: "unauthorized", message: "Chave inválida (HTTP 401)." },
+      error: { code: "unauthorized", message: "Invalid key (HTTP 401)." },
     }
     expect(formatSummary(failed, localNow)).toBe(
-      "Não foi possível consultar as cotas do OpenCode Go: Chave inválida (HTTP 401).",
+      "Could not query OpenCode Go quotas: Invalid key (HTTP 401).",
     )
   })
 
@@ -347,7 +347,7 @@ describe("formatting", () => {
       error: null,
     }
     expect(formatIndicator(null)).toBe("Go —")
-    expect(formatIndicator(view)).toBe("Go 5h 30% · semana 85% · mês 50%")
+    expect(formatIndicator(view)).toBe("Go 5h 30% · week 85% · month 50%")
     expect(indicatorLevel(view)).toBe("warning")
     expect(indicatorLevel(null)).toBe("ok")
 
@@ -355,7 +355,7 @@ describe("formatting", () => {
       ...view,
       meters: { ...view.meters!, weekly: { ...view.meters!.weekly, status: "rate-limited", percent: 100 } },
     }
-    expect(formatIndicator(limited)).toBe("Go 5h 30% · semana 100%! · mês 50%")
+    expect(formatIndicator(limited)).toBe("Go 5h 30% · week 100%! · month 50%")
     expect(indicatorLevel(limited)).toBe("error")
     expect(meterLevel({ status: "ok", percent: 79 })).toBe("ok")
     expect(meterLevel({ status: "ok", percent: 80 })).toBe("warning")

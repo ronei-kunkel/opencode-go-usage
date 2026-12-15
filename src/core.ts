@@ -381,7 +381,7 @@ export function formatSummary(view: UsageView, nowMs: number = Date.now()): stri
     const status = limit ? "LIMIT" : meter.status
     const reset = Number.isNaN(resetMs)
       ? meter.resetsAt
-      : `${formatReset(meter.resetsAt, nowMs)} (em ${formatDuration(resetMs - nowMs)})`
+      : `${formatReset(meter.resetsAt, nowMs)} (in ${formatDuration(resetMs - nowMs)})`
     return `${meterLabel(name)}: ${meter.percent}% · resets ${reset} · ${status}`
   })
   if (view.stale && view.error) {

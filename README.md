@@ -39,7 +39,7 @@ Then run `/reload` in the TUI (or restart OpenCode). If the background service w
 
 Resolved in order, on the plugin's server side only:
 
-**Go quota sizes**
+**Go quota windows**
 
 1. `OPENCODE_GO_TOKEN` or `OPENCODE_API_KEY`
 2. `~/.config/opencode-go-usage/token` (file with `0600` permissions)

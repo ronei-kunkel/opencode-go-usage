@@ -1,23 +1,22 @@
 import { Plugin } from "@opencode/plugin"
 import { UsageClient, formatSummary } from "./core.js"
 import { GoUsageRpc, type UsageView } from "./rpc.js"
-import { INTEGRATION_ID, resolveToken } from "./token.js"
+import { INTEGRATION_ID, resolveBalanceTokens, resolveToken } from "./token.js"
 
 export default Plugin.define({
   id: "opencode-go-usage",
   async setup(ctx) {
-    const token = () =>
-      resolveToken({
-        readIntegration: async () => {
-          const integrationID = typeof ctx.options.integrationID === "string" ? ctx.options.integrationID : INTEGRATION_ID
-          const connection = await ctx.integration.connection.active(integrationID)
-          if (!connection) return undefined
-          const credential = await ctx.integration.connection.resolve(connection)
-          return credential?.type === "key" ? credential.key : undefined
-        },
-      })
+    const readIntegration = async () => {
+      const integrationID = typeof ctx.options.integrationID === "string" ? ctx.options.integrationID : INTEGRATION_ID
+      const connection = await ctx.integration.connection.active(integrationID)
+      if (!connection) return undefined
+      const credential = await ctx.integration.connection.resolve(connection)
+      return credential?.type === "key" ? credential.key : undefined
+    }
 
-    const client = new UsageClient({ token })
+    const token = () => resolveToken({ readIntegration })
+    const balanceTokens = () => resolveBalanceTokens({ readIntegration })
+    const client = new UsageClient({ token, balanceTokens })
 
     let emitUpdated: ((fetchedAt: string) => Promise<void>) | undefined
     let lastEmitted: string | undefined

@@ -1,7 +1,8 @@
 import { z } from "zod"
-import type { MeterView, MetersView, UsageErrorInfo, UsageView } from "./rpc.js"
+import type { BalanceView, MeterView, MetersView, UsageErrorInfo, UsageView } from "./rpc.js"
 
 export const USAGE_ENDPOINT = "https://opencode.ai/inference/go/v1/usage"
+export const BALANCE_ENDPOINT = "https://opencode.ai/console/api/billing/status"
 export const USER_AGENT = "opencode-go-usage/0.1"
 export const METER_NAMES = ["rolling", "weekly", "monthly"] as const
 export type MeterName = (typeof METER_NAMES)[number]
@@ -26,6 +27,18 @@ const RawUsageSchema = z.object({
   }),
 })
 
+const MicroCentsSchema = z.union([z.string().regex(/^-?\d+$/), z.number().finite()])
+
+const RawBalanceSchema = z.object({
+  billingMode: z.string().optional(),
+  mode: z.string().optional(),
+  balanceMicroCents: MicroCentsSchema,
+  availableMicroCents: MicroCentsSchema.optional(),
+  creditLimitMicroCents: z.union([MicroCentsSchema, z.null()]).optional(),
+  canPurchaseCredits: z.boolean().optional(),
+  canEnableAutoRecharge: z.boolean().optional(),
+})
+
 export type UsageErrorCode =
   | "no-token"
   | "unauthorized"
@@ -35,6 +48,11 @@ export type UsageErrorCode =
   | "network"
   | "timeout"
   | "invalid-response"
+  | "no-balance-token"
+  | "balance-unauthorized"
+  | "balance-forbidden"
+  | "balance-api"
+  | "balance-invalid-response"
   | "unknown"
 
 export class UsageError extends Error {
@@ -55,6 +73,8 @@ export class UsageError extends Error {
 
 export interface UsageClientOptions {
   token: () => Promise<string | undefined> | string | undefined
+  balanceTokens?: () => Promise<string[]> | string[]
+  balanceEndpoint?: string
   endpoint?: string
   ttlMs?: number
   timeoutMs?: number
@@ -105,13 +125,63 @@ function toMetersView(raw: z.infer<typeof RawUsageSchema>["usage"]): MetersView 
   }
 }
 
-function emptyView(error: UsageErrorInfo): UsageView {
-  return { fetchedAt: null, stale: false, meters: null, error }
+interface BalanceOutcome {
+  readonly balance: BalanceView | null
+  readonly error: UsageErrorInfo | null
+}
+
+function emptyView(error: UsageErrorInfo, balanceOutcome?: BalanceOutcome): UsageView {
+  return {
+    fetchedAt: null,
+    stale: false,
+    meters: null,
+    error,
+    balance: balanceOutcome?.balance ?? null,
+    balanceError: balanceOutcome?.error ?? null,
+  }
+}
+
+class SnapshotError extends UsageError {
+  readonly balanceOutcome: BalanceOutcome
+
+  constructor(cause: UsageError, balanceOutcome: BalanceOutcome) {
+    super(cause.code, cause.message, cause.retryAfterSec)
+    this.name = "SnapshotError"
+    this.balanceOutcome = balanceOutcome
+  }
+}
+
+const MICRO_CENTS_PER_USD = 100_000_000
+
+function toUsd(raw: string | number): number {
+  return Math.round((Number(raw) / MICRO_CENTS_PER_USD) * MICRO_CENTS_PER_USD) / MICRO_CENTS_PER_USD
+}
+
+function toBalanceView(raw: z.infer<typeof RawBalanceSchema>): BalanceView {
+  const balanceUsd = toUsd(raw.balanceMicroCents)
+  const availableUsd = raw.availableMicroCents !== undefined ? toUsd(raw.availableMicroCents) : balanceUsd
+  return {
+    balanceUsd,
+    availableUsd,
+    creditLimitUsd: raw.creditLimitMicroCents == null ? null : toUsd(raw.creditLimitMicroCents),
+    canPurchaseCredits: raw.canPurchaseCredits ?? null,
+    canEnableAutoRecharge: raw.canEnableAutoRecharge ?? null,
+  }
+}
+
+function noBalanceTokenError(): UsageErrorInfo {
+  return {
+    code: "no-balance-token",
+    message:
+      "No Console billing key found. Set OPENCODE_CONSOLE_TOKEN to a personal API key with Read only or Full access, or create ~/.config/opencode-go-usage/console-token (0600 permissions).",
+  }
 }
 
 export class UsageClient {
   private readonly token: UsageClientOptions["token"]
+  private readonly balanceTokens: UsageClientOptions["balanceTokens"]
   private readonly endpoint: string
+  private readonly balanceEndpoint: string
   private readonly ttlMs: number
   private readonly timeoutMs: number
   private readonly retryDelayMs: number
@@ -124,7 +194,9 @@ export class UsageClient {
 
   constructor(options: UsageClientOptions) {
     this.token = options.token
+    this.balanceTokens = options.balanceTokens
     this.endpoint = options.endpoint ?? USAGE_ENDPOINT
+    this.balanceEndpoint = options.balanceEndpoint ?? BALANCE_ENDPOINT
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
     this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
     this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS
@@ -153,10 +225,17 @@ export class UsageClient {
       })
       .catch((error: unknown) => {
         const info = toErrorInfo(error)
+        const balanceOutcome = error instanceof SnapshotError ? error.balanceOutcome : undefined
         if (this.last) {
-          return { ...this.last.view, stale: true, error: info }
+          return {
+            ...this.last.view,
+            stale: true,
+            error: info,
+            balance: balanceOutcome?.balance ?? this.last.view.balance,
+            balanceError: balanceOutcome?.error ?? this.last.view.balanceError,
+          }
         }
-        return emptyView(info)
+        return emptyView(info, balanceOutcome)
       })
       .finally(() => {
         if (this.inflight === request) this.inflight = null
@@ -173,6 +252,30 @@ export class UsageClient {
   }
 
   private async fetchSnapshot(signal?: AbortSignal): Promise<UsageView> {
+    const [usage, balanceOutcome] = await Promise.all([
+      this.fetchUsage(signal).then(
+        (meters) => ({ ok: true as const, meters }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+      this.fetchBalance(signal),
+    ])
+
+    if (!usage.ok) {
+      const error = usage.error instanceof UsageError ? usage.error : new UsageError("unknown", toErrorInfo(usage.error).message)
+      throw new SnapshotError(error, balanceOutcome)
+    }
+
+    return {
+      fetchedAt: new Date(this.now()).toISOString(),
+      stale: false,
+      meters: usage.meters,
+      error: null,
+      balance: balanceOutcome.balance,
+      balanceError: balanceOutcome.error,
+    }
+  }
+
+  private async fetchUsage(signal?: AbortSignal): Promise<MetersView> {
     const token = (await this.token())?.trim()
     if (!token) {
       throw new UsageError(
@@ -185,13 +288,7 @@ export class UsageClient {
     for (;;) {
       attempt += 1
       try {
-        const raw = await this.requestOnce(token, signal)
-        return {
-          fetchedAt: new Date(this.now()).toISOString(),
-          stale: false,
-          meters: raw,
-          error: null,
-        }
+        return await this.requestOnce(token, signal)
       } catch (error) {
         const retryable =
           error instanceof UsageError && (error.code === "network" || error.code === "timeout" || error.code === "server")
@@ -199,6 +296,118 @@ export class UsageClient {
         await this.sleep(this.retryDelayMs)
         if (signal?.aborted) throw error
       }
+    }
+  }
+
+  private async fetchBalance(signal?: AbortSignal): Promise<BalanceOutcome> {
+    let tokens: string[] = []
+    try {
+      tokens = ((await this.balanceTokens?.()) ?? []).map((token) => token.trim()).filter(Boolean)
+    } catch {
+      tokens = []
+    }
+    if (tokens.length === 0) return { balance: null, error: noBalanceTokenError() }
+
+    let lastError: UsageErrorInfo | null = null
+    for (const token of tokens) {
+      try {
+        const balance = await this.requestBalanceWithRetry(token, signal)
+        return { balance, error: null }
+      } catch (error) {
+        lastError = toErrorInfo(error)
+        if (signal?.aborted) break
+      }
+    }
+    return { balance: null, error: lastError ?? noBalanceTokenError() }
+  }
+
+  private async requestBalanceWithRetry(token: string, signal?: AbortSignal): Promise<BalanceView> {
+    let attempt = 0
+    for (;;) {
+      attempt += 1
+      try {
+        return await this.requestBalanceOnce(token, signal)
+      } catch (error) {
+        const retryable =
+          error instanceof UsageError &&
+          (error.code === "network" || error.code === "timeout" || error.code === "balance-api")
+        if (!retryable || attempt >= 2 || signal?.aborted) throw error
+        await this.sleep(this.retryDelayMs)
+        if (signal?.aborted) throw error
+      }
+    }
+  }
+
+  private async requestBalanceOnce(token: string, externalSignal?: AbortSignal): Promise<BalanceView> {
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, this.timeoutMs)
+    const onAbort = () => controller.abort()
+    externalSignal?.addEventListener("abort", onAbort, { once: true })
+
+    try {
+      let response: Response
+      try {
+        response = await this.fetchImpl(this.balanceEndpoint, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+            "User-Agent": USER_AGENT,
+          },
+          signal: controller.signal,
+        })
+      } catch (error) {
+        if (timedOut || isAbortError(error)) {
+          throw new UsageError("timeout", `Timed out reading the credit balance (${Math.round(this.timeoutMs / 1000)}s).`)
+        }
+        throw new UsageError("network", "Could not connect to the Console billing API.")
+      }
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          throw new UsageError("balance-unauthorized", "The Console rejected the billing key (HTTP 401).")
+        }
+        if (response.status === 403) {
+          throw new UsageError(
+            "balance-forbidden",
+            "The Console denied the credit balance read (HTTP 403). Use a personal API key with Read only or Full access from an owner or admin, and set OPENCODE_CONSOLE_TOKEN.",
+          )
+        }
+        if (response.status === 429) {
+          const retryAfterSec = parseRetryAfter(response.headers.get("retry-after"))
+          throw new UsageError(
+            "api-rate-limit",
+            `Console billing rate limit reached (HTTP 429).${retryAfterSec !== undefined ? ` Try again in ${retryAfterSec}s.` : ""}`,
+            retryAfterSec,
+          )
+        }
+        if (response.status >= 500) {
+          throw new UsageError("balance-api", `Console billing API unavailable (HTTP ${response.status}).`)
+        }
+        throw new UsageError("balance-api", `Failed to read the credit balance (HTTP ${response.status}).`)
+      }
+
+      let payload: unknown
+      try {
+        payload = await response.json()
+      } catch {
+        throw new UsageError("balance-invalid-response", "The Console billing API returned invalid JSON.")
+      }
+      const parsed = RawBalanceSchema.safeParse(payload)
+      if (!parsed.success) {
+        throw new UsageError(
+          "balance-invalid-response",
+          "The Console billing API returned data in an unexpected format.",
+        )
+      }
+      return toBalanceView(parsed.data)
+    } finally {
+      clearTimeout(timer)
+      externalSignal?.removeEventListener("abort", onAbort)
     }
   }
 
@@ -366,13 +575,31 @@ export function formatAbsolute(iso: string | number): string {
   return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
 }
 
+export function formatUsd(amount: number): string {
+  const sign = amount < 0 ? "-" : ""
+  return `${sign}$${Math.abs(amount).toFixed(2)}`
+}
+
+export function formatBalanceSummary(balance: BalanceView): string {
+  const extras: string[] = []
+  if (balance.availableUsd !== balance.balanceUsd) extras.push(`prepaid ${formatUsd(balance.balanceUsd)}`)
+  if (balance.creditLimitUsd !== null && balance.creditLimitUsd !== 0) {
+    extras.push(`credit limit ${formatUsd(balance.creditLimitUsd)}`)
+  }
+  const base = `Credit: ${formatUsd(balance.availableUsd)} available`
+  return extras.length > 0 ? `${base} (${extras.join(", ")})` : base
+}
+
 /**
  * Compact plain-text summary for the agent (one line per meter window).
  */
 export function formatSummary(view: UsageView, nowMs: number = Date.now()): string {
   if (!view.meters) {
-    const reason = view.error?.message ?? "erro desconhecido"
-    return `Could not query OpenCode Go quotas: ${reason}`
+    const reason = view.error?.message ?? "unknown error"
+    const lines = [`Could not query OpenCode Go quotas: ${reason}`]
+    if (view.balance) lines.push(formatBalanceSummary(view.balance))
+    else if (view.balanceError) lines.push(`Credit: unavailable (${view.balanceError.message})`)
+    return lines.join("\n")
   }
   const lines = METER_NAMES.map((name) => {
     const meter = view.meters![name]
@@ -384,6 +611,8 @@ export function formatSummary(view: UsageView, nowMs: number = Date.now()): stri
       : `${formatReset(meter.resetsAt, nowMs)} (in ${formatDuration(resetMs - nowMs)})`
     return `${meterLabel(name)}: ${meter.percent}% · resets ${reset} · ${status}`
   })
+  if (view.balance) lines.push(formatBalanceSummary(view.balance))
+  else if (view.balanceError) lines.push(`Credit: unavailable (${view.balanceError.message})`)
   if (view.stale && view.error) {
     lines.push(`Stale data (${view.error.message}); last snapshot ${formatAbsolute(view.fetchedAt ?? nowMs)}.`)
   }

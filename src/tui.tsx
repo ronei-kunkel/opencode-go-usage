@@ -4,14 +4,16 @@ import {
   METER_NAMES,
   WARNING_PERCENT,
   formatAbsolute,
+  formatBalanceSummary,
   formatDuration,
   formatReset,
+  formatUsd,
   meterLabel,
   meterLevel,
   type MeterLevel,
   type MeterName,
 } from "./core.js"
-import { GoUsageRpc, type MeterView, type UsageView } from "./rpc.js"
+import { GoUsageRpc, type BalanceView, type MeterView, type UsageView } from "./rpc.js"
 
 const POLL_OK_MS = 60_000
 const POLL_RETRY_MS = 10_000
@@ -24,6 +26,15 @@ function progressBar(percent: number, cells: number = BAR_CELLS): string {
 }
 
 const SIDEBAR_BAR_CELLS = 12
+
+function balanceDetail(balance: BalanceView): string {
+  const parts: string[] = []
+  if (balance.availableUsd !== balance.balanceUsd) parts.push(`prepaid ${formatUsd(balance.balanceUsd)}`)
+  if (balance.creditLimitUsd !== null && balance.creditLimitUsd !== 0) {
+    parts.push(`limit ${formatUsd(balance.creditLimitUsd)}`)
+  }
+  return parts.join(" · ")
+}
 
 function windowLabel(name: MeterName): string {
   switch (name) {
@@ -182,6 +193,16 @@ export default Plugin.define({
             <MeterRow name="weekly" />
             <MeterRow name="monthly" />
           </Show>
+          <Show
+            when={view()?.balance}
+            fallback={
+              <text fg={context.theme.text.muted}>
+                {`Credit: unavailable${view()?.balanceError ? ` — ${view()!.balanceError!.message}` : loading() ? " (loading…)" : ""}`}
+              </text>
+            }
+          >
+            {(balance) => <text fg={context.theme.text.base}>{formatBalanceSummary(balance())}</text>}
+          </Show>
           <Show when={view()?.meters && view()?.error}>
             <text fg={context.theme.text.feedback.warning.base}>
               {`Stale: ${view()!.error!.message}`}
@@ -246,6 +267,26 @@ export default Plugin.define({
             <SidebarRow name="weekly" />
             <SidebarRow name="monthly" />
           </Show>
+          <box flexDirection="column">
+            <text fg={context.theme.text.base}>Credit balance</text>
+            <Show
+              when={view()?.balance}
+              fallback={
+                <text fg={context.theme.text.muted}>
+                  {view()?.balanceError ? "unavailable — see /quota" : loading() ? "Loading…" : "unavailable — see /quota"}
+                </text>
+              }
+            >
+              {(balance) => (
+                <box flexDirection="column">
+                  <text fg={context.theme.text.base}>{`${formatUsd(balance().availableUsd)} available`}</text>
+                  <Show when={balanceDetail(balance()) !== ""}>
+                    <text fg={context.theme.text.muted}>{balanceDetail(balance())}</text>
+                  </Show>
+                </box>
+              )}
+            </Show>
+          </box>
           <Show when={view()?.meters && view()?.error}>
             <text fg={context.theme.text.feedback.warning.base}>{`Stale: ${view()!.error!.message}`}</text>
           </Show>

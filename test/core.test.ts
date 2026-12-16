@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   UsageClient,
+  formatBalanceSummary,
   formatDuration,
   formatIndicator,
   formatReset,
@@ -256,6 +257,159 @@ describe("UsageClient", () => {
   })
 })
 
+describe("UsageClient balance", () => {
+  const billingBody = {
+    billingMode: "prepaid",
+    mode: "pay-as-you-go",
+    balanceMicroCents: "4250000000",
+    availableMicroCents: "4250000000",
+    creditLimitMicroCents: null,
+    canPurchaseCredits: true,
+    canEnableAutoRecharge: true,
+  }
+
+  test("fetches and parses the credit balance alongside quotas", async () => {
+    const urls: string[] = []
+    const { client } = makeClient(
+      (url) => {
+        urls.push(url)
+        if (url.includes("/billing/status")) return jsonResponse(billingBody)
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["billing-key"] },
+    )
+
+    const result = await client.get()
+    expect(urls.sort()).toEqual([
+      "https://opencode.ai/console/api/billing/status",
+      "https://opencode.ai/inference/go/v1/usage",
+    ])
+    expect(result.error).toBeNull()
+    expect(result.balanceError).toBeNull()
+    expect(result.balance).toEqual({
+      balanceUsd: 42.5,
+      availableUsd: 42.5,
+      creditLimitUsd: null,
+      canPurchaseCredits: true,
+      canEnableAutoRecharge: true,
+    })
+  })
+
+  test("converts prepaid balance, available credit and credit limit from micro-cents", async () => {
+    const { client } = makeClient(
+      (url) => {
+        if (url.includes("/billing/status")) {
+          return jsonResponse({
+            balanceMicroCents: "300000000",
+            availableMicroCents: "425000000",
+            creditLimitMicroCents: "125000000",
+          })
+        }
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["billing-key"] },
+    )
+
+    const result = await client.get()
+    expect(result.balance).toEqual({
+      balanceUsd: 3,
+      availableUsd: 4.25,
+      creditLimitUsd: 1.25,
+      canPurchaseCredits: null,
+      canEnableAutoRecharge: null,
+    })
+    expect(formatBalanceSummary(result.balance!)).toBe(
+      "Credit: $4.25 available (prepaid $3.00, credit limit $1.25)",
+    )
+  })
+
+  test("tries the next candidate token when one is forbidden", async () => {
+    const authSeen: string[] = []
+    const { client } = makeClient(
+      (url, init) => {
+        if (url.includes("/billing/status")) {
+          const auth = (init?.headers as Record<string, string>).Authorization
+          authSeen.push(auth)
+          if (auth === "Bearer service-key") return jsonResponse({ _tag: "Forbidden" }, 403)
+          return jsonResponse(billingBody)
+        }
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["service-key", "personal-key"] },
+    )
+
+    const result = await client.get()
+    expect(authSeen).toEqual(["Bearer service-key", "Bearer personal-key"])
+    expect(result.balance?.availableUsd).toBe(42.5)
+    expect(result.balanceError).toBeNull()
+  })
+
+  test("keeps quota data when the Console denies balance read", async () => {
+    let billingCalls = 0
+    const { client } = makeClient(
+      (url) => {
+        if (url.includes("/billing/status")) {
+          billingCalls += 1
+          return jsonResponse({ _tag: "Forbidden" }, 403)
+        }
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["service-key"] },
+    )
+
+    const result = await client.get()
+    expect(billingCalls).toBe(1)
+    expect(result.meters?.rolling.percent).toBe(30)
+    expect(result.error).toBeNull()
+    expect(result.balance).toBeNull()
+    expect(result.balanceError?.code).toBe("balance-forbidden")
+    expect(result.balanceError?.message).toContain("OPENCODE_CONSOLE_TOKEN")
+    const summary = formatSummary(result, NOW)
+    expect(summary).toContain("Credit: unavailable (The Console denied the credit balance read (HTTP 403)")
+  })
+
+  test("reports a missing billing token while keeping quota data", async () => {
+    const { client } = makeClient(() => jsonResponse(validBody))
+    const result = await client.get()
+    expect(result.meters?.rolling.percent).toBe(30)
+    expect(result.balance).toBeNull()
+    expect(result.balanceError?.code).toBe("no-balance-token")
+  })
+
+  test("rejects malformed balance payloads without dropping quotas", async () => {
+    const { client } = makeClient(
+      (url) => {
+        if (url.includes("/billing/status")) return jsonResponse({ balanceMicroCents: "abc" })
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["billing-key"] },
+    )
+    const result = await client.get()
+    expect(result.meters?.rolling.percent).toBe(30)
+    expect(result.balance).toBeNull()
+    expect(result.balanceError?.code).toBe("balance-invalid-response")
+  })
+
+  test("retries balance 5xx once", async () => {
+    let billingCalls = 0
+    const { client, sleepCalls } = makeClient(
+      (url) => {
+        if (url.includes("/billing/status")) {
+          billingCalls += 1
+          if (billingCalls === 1) return new Response("down", { status: 503 })
+          return jsonResponse(billingBody)
+        }
+        return jsonResponse(validBody)
+      },
+      { balanceTokens: async () => ["billing-key"] },
+    )
+    const result = await client.get()
+    expect(billingCalls).toBe(2)
+    expect(sleepCalls).toEqual([500])
+    expect(result.balance?.availableUsd).toBe(42.5)
+  })
+})
+
 describe("formatting", () => {
   test("formatDuration", () => {
     expect(formatDuration(0)).toBe("now")
@@ -294,6 +448,8 @@ describe("formatting", () => {
         monthly: { status: "ok", percent: 50, remainingPercent: 50, resetsAt: iso(20 * 24 * 3_600_000) },
       },
       error: null,
+      balance: null,
+      balanceError: null,
     }
 
     const summary = formatSummary(view, localNow)
@@ -319,6 +475,8 @@ describe("formatting", () => {
         monthly: { status: "ok", percent: 10, remainingPercent: 90, resetsAt: iso(20 * 24 * 3_600_000) },
       },
       error: { code: "server", message: "API fora do ar" },
+      balance: null,
+      balanceError: null,
     }
     const summary = formatSummary(stale, localNow)
     expect(summary.split("\n")).toHaveLength(4)
@@ -329,6 +487,8 @@ describe("formatting", () => {
       stale: false,
       meters: null,
       error: { code: "unauthorized", message: "Invalid key (HTTP 401)." },
+      balance: null,
+      balanceError: null,
     }
     expect(formatSummary(failed, localNow)).toBe(
       "Could not query OpenCode Go quotas: Invalid key (HTTP 401).",
@@ -345,6 +505,8 @@ describe("formatting", () => {
         monthly: { status: "ok", percent: 50, remainingPercent: 50, resetsAt: new Date(NOW + 9e8).toISOString() },
       },
       error: null,
+      balance: null,
+      balanceError: null,
     }
     expect(formatIndicator(null)).toBe("Go —")
     expect(formatIndicator(view)).toBe("Go 5h 30% · week 85% · month 50%")
